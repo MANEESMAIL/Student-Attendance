@@ -1,0 +1,19 @@
+package com.studentattendance.app;
+import android.app.Activity;
+import android.os.Bundle;
+import android.content.Intent;
+import android.graphics.*;
+import android.graphics.pdf.PdfDocument;
+import android.webkit.*;
+import android.widget.Toast;
+import android.net.Uri;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import org.json.*;
+public class MainActivity extends Activity {
+ private File pending;
+ public void onCreate(Bundle b){super.onCreate(b); WebView w=new WebView(this); w.getSettings().setJavaScriptEnabled(true); w.getSettings().setDomStorageEnabled(true); w.getSettings().setAllowFileAccess(false); w.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r){return true;}}); w.setWebChromeClient(new WebChromeClient()); w.addJavascriptInterface(new ExportBridge(),"AndroidExport"); setContentView(w); w.loadUrl("file:///android_asset/index.html"); }
+ public class ExportBridge { @JavascriptInterface public void output(String format, boolean share, String data){runOnUiThread(()->{try{if(!format.equals("pdf")&&!format.equals("csv")&&!format.equals("json"))return; File dir=new File(getCacheDir(),"reports");dir.mkdirs();File f=new File(dir,"Student-Attendance-"+System.currentTimeMillis()+"."+format);if(format.equals("csv")||format.equals("json")){try(OutputStream os=new FileOutputStream(f)){if(format.equals("csv"))os.write("\uFEFF".getBytes(StandardCharsets.UTF_8));os.write(data.getBytes(StandardCharsets.UTF_8));}}else writePdf(f,new JSONArray(data));String mime=format.equals("pdf")?"application/pdf":format.equals("json")?"application/json":"text/csv";if(share){Uri uri=Uri.parse("content://com.studentattendance.app.reports/"+f.getName());Intent i=new Intent(Intent.ACTION_SEND);i.setType(mime);i.putExtra(Intent.EXTRA_STREAM,uri);i.setClipData(android.content.ClipData.newRawUri("Report",uri));i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(i,"Share report"));}else{pending=f;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType(mime);i.putExtra(Intent.EXTRA_TITLE,f.getName());startActivityForResult(i,42);}}catch(Exception e){Toast.makeText(MainActivity.this,"Export failed: "+e.getMessage(),Toast.LENGTH_LONG).show();}});}}
+ @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==42&&result==RESULT_OK&&data!=null&&pending!=null){try(InputStream in=new FileInputStream(pending);OutputStream out=getContentResolver().openOutputStream(data.getData())){byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);Toast.makeText(this,"Report saved",Toast.LENGTH_SHORT).show();}catch(Exception e){Toast.makeText(this,"Save failed: "+e.getMessage(),Toast.LENGTH_LONG).show();}}}
+ private void writePdf(File f,JSONArray rows)throws Exception{PdfDocument doc=new PdfDocument();Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);p.setTextSize(11);int pageNo=1,y=55;PdfDocument.Page page=doc.startPage(new PdfDocument.PageInfo.Builder(595,842,pageNo).create());page.getCanvas().drawText("Student Attendance | Attendance report",32,30,p);for(int i=0;i<rows.length();i++){JSONArray r=rows.getJSONArray(i);StringBuilder line=new StringBuilder();for(int j=0;j<r.length();j++){String v=r.optString(j);if(!v.isEmpty()){if(line.length()>0)line.append(" | ");line.append(v.replace('\n',' ').replace('\r',' '));}}String text=line.toString();while(!text.isEmpty()){if(y>800){doc.finishPage(page);page=doc.startPage(new PdfDocument.PageInfo.Builder(595,842,++pageNo).create());page.getCanvas().drawText("Student Attendance | Attendance report",32,30,p);y=55;}int n=Math.max(1,p.breakText(text,true,531,null));page.getCanvas().drawText(text.substring(0,n),32,y,p);text=text.substring(n);y+=16;}y+=4;}doc.finishPage(page);try(OutputStream out=new FileOutputStream(f)){doc.writeTo(out);}finally{doc.close();}}
+}
